@@ -30,6 +30,7 @@
             </div>
         </div>
         <button class="btn-primary" onclick="scanMods()">扫描模组及配置</button>
+        <button class="btn-secondary" onclick="toggleSettingsModal(true)">软件设置</button>
         <hr style="border: 0; border-top: 1px solid var(--border); margin: 5px 0;">
         <button class="btn-primary" style="background-color:#10b981;" onclick="doBackup()">备份选中配置</button>
         <button class="btn-secondary" onclick="doRestore()">还原指定备份</button>
@@ -58,7 +59,28 @@
         <div id="ctx-configs-area"></div>
     </div>
     <div class="overlay" id="loading-overlay">
-        <div class="spinner"></div>
+        <div class="overlay-content">
+            <span class="close-overlay-btn" id="close-overlay-btn" onclick="cancelBackupClick()">&times;</span>
+            <div class="spinner"></div>
+            <div class="overlay-text" id="overlay-text">正在处理中...</div>
+            <div class="progress-container" id="progress-container">
+                <div class="progress-bar" id="progress-bar"></div>
+            </div>
+        </div>
+    </div>
+    <div class="modal" id="settings-modal">
+        <div class="modal-content">
+            <span class="close-modal-btn" onclick="toggleSettingsModal(false)">&times;</span>
+            <h2>高级设置</h2>
+            <div class="form-group" style="flex-direction: row; align-items: center; gap: 10px; margin-top: 20px;">
+                <input type="checkbox" id="backup-cache-toggle" checked style="width: auto;">
+                <label for="backup-cache-toggle" style="margin: 0; cursor: pointer; font-size: 13px;">备份大体积缓存与存储文件</label>
+            </div>
+            <div class="form-group" style="flex-direction: row; align-items: center; gap: 10px; margin-top: 15px;">
+                <input type="checkbox" id="cpu-ultra-toggle" checked style="width: auto;">
+                <label for="cpu-ultra-toggle" style="margin: 0; cursor: pointer; font-size: 13px;">大文件(>500MB)优化</label>
+            </div>
+        </div>
     </div>
     <script src="app.js"></script>
 </body>

@@ -1,6 +1,7 @@
 let allMods = [];
 let currentFilter = 'all';
 let rightClickedMod = null;
+let backupTotalFiles = 0;
 
 window.addEventListener('pywebviewready', () => {
     pywebview.api.get_init_paths().then(res => {
@@ -12,8 +13,46 @@ window.addEventListener('pywebviewready', () => {
     });
 });
 
-function toggleLoading(show) {
+window.addEventListener('click', (event) => {
+    const modal = document.getElementById('settings-modal');
+    if (event.target === modal) {
+        modal.style.display = 'none';
+    }
+    const contextMenu = document.getElementById('context-menu');
+    if (contextMenu) {
+        contextMenu.style.display = 'none';
+    }
+});
+
+function toggleLoading(show, text = "正在处理中...", showProgress = false) {
     document.getElementById('loading-overlay').style.display = show ? 'flex' : 'none';
+    document.getElementById('overlay-text').textContent = text;
+    document.getElementById('progress-container').style.display = showProgress ? 'block' : 'none';
+    document.getElementById('progress-bar').style.width = '0%';
+    document.getElementById('close-overlay-btn').style.display = 'none';
+}
+
+function initBackupProgress(total) {
+    backupTotalFiles = total;
+    toggleLoading(true, "准备打包备份文件...", true);
+    document.getElementById('close-overlay-btn').style.display = 'block';
+}
+
+function updateBackupProgress(current, filename) {
+    let percent = (current / backupTotalFiles) * 100;
+    document.getElementById('progress-bar').style.width = percent + '%';
+    document.getElementById('overlay-text').textContent = `正在归档 (${current}/${backupTotalFiles}): ${filename}`;
+}
+
+function cancelBackupClick() {
+    let confirm_cancel = confirm("是否取消备份？这将删除已生成的压缩包并停止备份。");
+    if (confirm_cancel) {
+        pywebview.api.cancel_backup();
+    }
+}
+
+function toggleSettingsModal(show) {
+    document.getElementById('settings-modal').style.display = show ? 'flex' : 'none';
 }
 
 function selectPath(type) {
@@ -62,7 +101,7 @@ function scanMods() {
         alert("请先设置目录与版本！");
         return;
     }
-    toggleLoading(true);
+    toggleLoading(true, "正在分析模组与配置文件...", false);
     pywebview.api.scan_mods_and_configs(mcPath, ver).then(res => {
         toggleLoading(false);
         if (res.error) {
@@ -180,10 +219,6 @@ function handleRightClick(event, modId) {
     menu.style.display = 'block';
 }
 
-window.addEventListener('click', () => {
-    document.getElementById('context-menu').style.display = 'none';
-});
-
 function ctxLocateJar() {
     if (rightClickedMod) {
         pywebview.api.locate_mod_file(rightClickedMod.jar_path);
@@ -200,16 +235,20 @@ function doBackup() {
     const mcPath = document.getElementById('mc-dir').value;
     const ver = document.getElementById('version-select').value;
     const backupDir = document.getElementById('backup-dir').value;
+    const backupCache = document.getElementById('backup-cache-toggle').checked;
+    const cpuUltra = document.getElementById('cpu-ultra-toggle').checked;
     const selectedIds = allMods.filter(m => m.selected).map(m => m.id);
     if (selectedIds.length === 0) {
         alert("未选中任何需要备份配置的模组！");
         return;
     }
-    toggleLoading(true);
-    pywebview.api.execute_backup(mcPath, ver, selectedIds, backupDir).then(res => {
+    toggleLoading(true, "正在分析待打包的配置物理文件...", false);
+    pywebview.api.execute_backup(mcPath, ver, selectedIds, backupDir, backupCache, cpuUltra).then(res => {
         toggleLoading(false);
         if (res.error) {
             alert(res.error);
+        } else if (res.info === "Cancelled") {
+            console.log("Cancelled");
         } else {
             alert(res.success);
         }
@@ -256,7 +295,7 @@ function doRestore() {
             alert("没有可还原的配置文件。");
             return;
         }
-        toggleLoading(true);
+        toggleLoading(true, "正在释放覆盖目标配置...", false);
         pywebview.api.commit_restore(mcPath, ver, res.zip_path, approved_files).then(restore_res => {
             toggleLoading(false);
             if (restore_res.error) {

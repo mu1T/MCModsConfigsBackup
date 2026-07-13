@@ -13,6 +13,7 @@ class ApiBridge:
     def __init__(self):
         self._window = None
         self.current_mods_cache = []
+        self.backup_cancelled = False
 
     def get_init_paths(self):
         default_mc = os.path.expandvars(r"%APPDATA%\.minecraft")
@@ -59,7 +60,10 @@ class ApiBridge:
         else:
             reveal_in_explorer(full_path)
 
-    def execute_backup(self, mc_path, selected_version, selected_ids, backup_dir):
+    def cancel_backup(self):
+        self.backup_cancelled = True
+
+    def execute_backup(self, mc_path, selected_version, selected_ids, backup_dir, backup_cache=True, cpu_ultra=True):
         if not self.current_mods_cache:
             return {"error": "No cache found"}
         selected_mods = [m for m in self.current_mods_cache if m["id"] in selected_ids]
@@ -70,14 +74,66 @@ class ApiBridge:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         zip_name = f"MC_Config_Backup_{selected_version}_{timestamp}.zip"
         zip_path = os.path.join(backup_dir, zip_name)
+        self.backup_cancelled = False
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+                ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00000080)
+            except:
+                pass
         try:
+            total_files = 0
+            total_size_bytes = 0
+            scanned_paths = set()
+            for meta in selected_mods:
+                config_dir = meta["config_dir"]
+                configs = meta["configs"]
+                if not backup_cache:
+                    configs = [p for p in configs if not (p.startswith("../") or p.startswith("../../"))]
+                for rel_p in configs:
+                    full_path = os.path.abspath(os.path.join(config_dir, rel_p))
+                    if os.path.exists(full_path):
+                        if rel_p.startswith("../"):
+                            archive_name = rel_p.replace("../", "")
+                        elif rel_p.startswith("../../"):
+                            archive_name = rel_p.replace("../../", "")
+                        else:
+                            archive_name = os.path.join("config", rel_p)
+                        archive_name_clean = archive_name.replace("\\", "/")
+                        if os.path.isfile(full_path):
+                            if archive_name_clean not in scanned_paths:
+                                scanned_paths.add(archive_name_clean)
+                                total_files += 1
+                                total_size_bytes += os.path.getsize(full_path)
+                        elif os.path.isdir(full_path):
+                            for root_d, _, filenames in os.walk(full_path):
+                                for fname in filenames:
+                                    f_file_path = os.path.join(root_d, fname)
+                                    r_path = os.path.relpath(f_file_path, full_path)
+                                    zip_entry_path = os.path.join(archive_name_clean, r_path).replace("\\", "/")
+                                    if zip_entry_path not in scanned_paths:
+                                        scanned_paths.add(zip_entry_path)
+                                        total_files += 1
+                                        total_size_bytes += os.path.getsize(f_file_path)
+            is_ultra = cpu_ultra and (total_size_bytes > 500 * 1024 * 1024)
+            compress_level = 3 if is_ultra else 6
+            chunk_size = 1024 * 1024 if is_ultra else 64 * 1024
+            if total_files > 0:
+                self._window.evaluate_js(f"initBackupProgress({total_files})")
             files_count = 0
             added_paths = set()
-            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=compress_level) as zipf:
                 meta_log = []
                 for meta in selected_mods:
+                    if self.backup_cancelled:
+                        raise Exception("USER_CANCELLED")
                     config_dir = meta["config_dir"]
-                    for rel_p in meta["configs"]:
+                    configs = meta["configs"]
+                    if not backup_cache:
+                        configs = [p for p in configs if not (p.startswith("../") or p.startswith("../../"))]
+                    for rel_p in configs:
+                        if self.backup_cancelled:
+                            raise Exception("USER_CANCELLED")
                         full_path = os.path.abspath(os.path.join(config_dir, rel_p))
                         if os.path.exists(full_path):
                             if rel_p.startswith("../"):
@@ -86,27 +142,54 @@ class ApiBridge:
                                 archive_name = rel_p.replace("../../", "")
                             else:
                                 archive_name = os.path.join("config", rel_p)
+                            archive_name_clean = archive_name.replace("\\", "/")
                             meta_log.append({
                                 "mod_id": meta["id"],
                                 "mod_name": meta["name"],
                                 "version": meta["version"],
-                                "src_rel": archive_name
+                                "src_rel": archive_name_clean
                             })
                             if os.path.isfile(full_path):
-                                if archive_name not in added_paths:
-                                    zipf.write(full_path, archive_name)
-                                    added_paths.add(archive_name)
+                                if archive_name_clean not in added_paths:
+                                    zinfo = zipfile.ZipInfo(archive_name_clean)
+                                    zinfo.compress_type = zipfile.ZIP_DEFLATED
+                                    zinfo.date_time = datetime.now().timetuple()[:6]
+                                    with open(full_path, 'rb') as src, zipf.open(zinfo, 'w') as dest:
+                                        while True:
+                                            if self.backup_cancelled:
+                                                raise Exception("USER_CANCELLED")
+                                            chunk = src.read(chunk_size)
+                                            if not chunk:
+                                                break
+                                            dest.write(chunk)
+                                    added_paths.add(archive_name_clean)
                                     files_count += 1
+                                    escaped_name = os.path.basename(full_path).replace("'", "\\'")
+                                    self._window.evaluate_js(f"updateBackupProgress({files_count}, '{escaped_name}')")
                             elif os.path.isdir(full_path):
                                 for root_d, _, filenames in os.walk(full_path):
                                     for fname in filenames:
+                                        if self.backup_cancelled:
+                                            raise Exception("USER_CANCELLED")
                                         f_file_path = os.path.join(root_d, fname)
-                                        r_path = os.path.relpath(f_file_path, os.path.dirname(full_path))
-                                        zip_entry_path = os.path.join(archive_name, r_path)
+                                        r_path = os.path.relpath(f_file_path, full_path)
+                                        zip_entry_path = os.path.join(archive_name_clean, r_path).replace("\\", "/")
                                         if zip_entry_path not in added_paths:
-                                            zipf.write(f_file_path, zip_entry_path)
+                                            zinfo = zipfile.ZipInfo(zip_entry_path)
+                                            zinfo.compress_type = zipfile.ZIP_DEFLATED
+                                            zinfo.date_time = datetime.now().timetuple()[:6]
+                                            with open(f_file_path, 'rb') as src, zipf.open(zinfo, 'w') as dest:
+                                                while True:
+                                                    if self.backup_cancelled:
+                                                        raise Exception("USER_CANCELLED")
+                                                    chunk = src.read(chunk_size)
+                                                    if not chunk:
+                                                        break
+                                                    dest.write(chunk)
                                             added_paths.add(zip_entry_path)
                                             files_count += 1
+                                            escaped_name = fname.replace("'", "\\'")
+                                            self._window.evaluate_js(f"updateBackupProgress({files_count}, '{escaped_name}')")
                 zipf.writestr("backup_manifest.json", json.dumps(meta_log, indent=4, ensure_ascii=False))
             if files_count == 0:
                 if os.path.exists(zip_path):
@@ -114,7 +197,21 @@ class ApiBridge:
                 return {"error": "No config files found to backup"}
             return {"success": f"Backup completed: {zip_name}\nPacked {files_count} file(s)."}
         except Exception as e:
+            if str(e) == "USER_CANCELLED":
+                if os.path.exists(zip_path):
+                    try:
+                        os.remove(zip_path)
+                    except:
+                        pass
+                return {"info": "Cancelled"}
             return {"error": str(e)}
+        finally:
+            if sys.platform == 'win32':
+                try:
+                    import ctypes
+                    ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00000020)
+                except:
+                    pass
 
     def prepare_restore(self, mc_path, selected_version):
         result = self._window.create_file_dialog(
@@ -179,7 +276,12 @@ class ApiBridge:
     def commit_restore(self, mc_path, selected_version, zip_path, approved_files):
         version_dir = os.path.join(mc_path, "versions", selected_version)
         has_isolated_config = os.path.exists(os.path.join(version_dir, "config"))
-        has_isolated_schematics = os.path.exists(os.path.join(version_dir, "schematics"))
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+                ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00000080)
+            except:
+                pass
         try:
             with zipfile.ZipFile(zip_path, 'r') as zipf:
                 for member in zipf.namelist():
@@ -199,9 +301,12 @@ class ApiBridge:
                     if member.startswith("config/"):
                         if has_isolated_config:
                             target_subpath = os.path.join("versions", selected_version, member)
-                    elif member.startswith("schematics/"):
-                        if has_isolated_schematics:
-                            target_subpath = os.path.join("versions", selected_version, member)
+                    else:
+                        parts = member.split('/')
+                        if len(parts) > 1:
+                            root_folder = parts[0]
+                            if os.path.exists(os.path.join(version_dir, root_folder)):
+                                target_subpath = os.path.join("versions", selected_version, member)
                     full_dest_path = os.path.join(mc_path, target_subpath)
                     os.makedirs(os.path.dirname(full_dest_path), exist_ok=True)
                     if not member.endswith('/'):
@@ -210,3 +315,10 @@ class ApiBridge:
             return {"success": "Restored successfully"}
         except Exception as e:
             return {"error": str(e)}
+        finally:
+            if sys.platform == 'win32':
+                try:
+                    import ctypes
+                    ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00000020)
+                except:
+                    pass

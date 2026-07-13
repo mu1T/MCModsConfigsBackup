@@ -170,6 +170,16 @@ def scan_all_mods(mc_path, selected_version):
     mods_data = []
     for meta in parsed_metas:
         matched_configs = find_configs_for_mod(config_dir, meta["id"], meta["name"])
+        
+        mod_id_l = meta["id"].lower()
+        mod_name_l = meta["name"].lower()
+        jar_name_l = meta["jar_name"].lower()
+
+        is_minimap = any("xaero" in s and ("minimap" in s or "waypoint" in s) for s in [mod_id_l, mod_name_l, jar_name_l])
+        is_worldmap = any("xaero" in s and ("worldmap" in s or "world_map" in s or "world-map" in s or "map" in s) for s in [mod_id_l, mod_name_l, jar_name_l])
+        is_voxy = any("voxy" in s for s in [mod_id_l, mod_name_l, jar_name_l])
+        is_dh = any("distant" in s and "horizon" in s for s in [mod_id_l, mod_name_l, jar_name_l])
+
         if meta["id"].lower() == "litematica":
             v_schematics = os.path.join(version_dir, "schematics")
             g_schematics = os.path.join(mc_path, "schematics")
@@ -177,6 +187,34 @@ def scan_all_mods(mc_path, selected_version):
                 matched_configs.append("../schematics")
             elif os.path.exists(g_schematics):
                 matched_configs.append("../../schematics")
+                
+        if is_minimap or is_worldmap:
+            for xaero_folder in ["XaeroWaypoints", "XaeroWorldMap", "xaerowaypoints", "xaeroworldmap", "xaero"]:
+                v_folder = os.path.join(version_dir, xaero_folder)
+                g_folder = os.path.join(mc_path, xaero_folder)
+                if os.path.exists(v_folder):
+                    matched_configs.append(f"../{xaero_folder}")
+                elif os.path.exists(g_folder):
+                    matched_configs.append(f"../../{xaero_folder}")
+
+        if is_voxy:
+            for voxy_folder in ["voxy", ".voxy"]:
+                v_voxy = os.path.join(version_dir, voxy_folder)
+                g_voxy = os.path.join(mc_path, voxy_folder)
+                if os.path.exists(v_voxy):
+                    matched_configs.append(f"../{voxy_folder}")
+                elif os.path.exists(g_voxy):
+                    matched_configs.append(f"../../{voxy_folder}")
+
+        if is_dh:
+            for dh_folder in ["Distant_Horizons_server_data", "Distant_Horizons", "DistantHorizons", "distanthorizons"]:
+                v_dh = os.path.join(version_dir, dh_folder)
+                g_dh = os.path.join(mc_path, dh_folder)
+                if os.path.exists(v_dh):
+                    matched_configs.append(f"../{dh_folder}")
+                elif os.path.exists(g_dh):
+                    matched_configs.append(f"../../{dh_folder}")
+
         icon_b64 = ""
         if meta["icon_bytes"]:
             shrunk_bytes = shrink_image_bytes(meta["icon_bytes"])

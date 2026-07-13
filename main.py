@@ -35,7 +35,7 @@ def main():
     api = ApiBridge()
     gui_path = os.path.join("gui", "index.html")
     window = webview.create_window(
-        title="Minecraft 模组配置备份与恢复工具",
+        title="Minecraft 个人备份",
         url=gui_path,
         js_api=api,
         width=1050,
