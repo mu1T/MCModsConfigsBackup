@@ -1,0 +1,15 @@
+# Binaries & build output
+*.exe
+*.syso
+build/bin/
+config/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+
+# IDE / OS
+.vscode/
+.DS_Store
+Thumbs.db

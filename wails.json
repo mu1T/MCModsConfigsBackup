@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "mcmodsbackup",
+  "outputfilename": "mcmodsbackup",
+  "frontend:install": "pnpm install",
+  "frontend:build": "pnpm run build",
+  "frontend:dev:watcher": "pnpm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "MC Mods Config Backup",
+    "email": "dev@mcmodsbackup.local"
+  },
+  "info": {
+    "companyName": "MC Mods Config Backup",
+    "productName": "Minecraft 个人配置备份工具",
+    "productVersion": "2.0.0",
+    "copyright": "Copyright 2026",
+    "comments": "Minecraft Mod Config Backup & Restore Desktop Application"
+  }
+}

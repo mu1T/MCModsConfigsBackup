@@ -1,0 +1,413 @@
+/* ============================================================================
+   WinUI 3 / Fluent Design 设计令牌（对齐 cs2backup111123 Windows 11 深色主题）
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- 背景层（Mica 及其上的层级表面） ---- */
+  --bg-app: #202020;
+  --bg-app-alt: #1c1c1c;
+  --bg-surface: #272727;
+  --bg-surface-alt: #2d2d2d;
+
+  /* ---- 卡片 / 图层 ---- */
+  --bg-card: rgba(255, 255, 255, 0.05);
+  --bg-card-hover: rgba(255, 255, 255, 0.07);
+  --bg-card-active: rgba(255, 255, 255, 0.035);
+  --bg-card-solid: #2b2b2b;
+
+  /* ---- 控件填充 ---- */
+  --bg-control: rgba(255, 255, 255, 0.0605);
+  --bg-control-hover: rgba(255, 255, 255, 0.0837);
+  --bg-control-active: rgba(255, 255, 255, 0.0326);
+  --control-height: 32px;
+  --control-height-sm: 28px;
+  --control-height-lg: 38px;
+
+  /* ---- 描边 ---- */
+  --border-color: rgba(255, 255, 255, 0.0698);
+  --border-control: rgba(255, 255, 255, 0.0698);
+  --border-control-hover: rgba(255, 255, 255, 0.093);
+  --border-active: #0078d4;
+  --divider: rgba(255, 255, 255, 0.0837);
+
+  /* ---- 表面与描边阶梯 ---- */
+  --surface-1: rgba(255, 255, 255, 0.02);
+  --surface-2: rgba(255, 255, 255, 0.04);
+  --surface-3: rgba(255, 255, 255, 0.06);
+  --surface-4: rgba(255, 255, 255, 0.08);
+  --stroke-1: rgba(255, 255, 255, 0.07);
+  --stroke-2: rgba(255, 255, 255, 0.1);
+  --stroke-3: rgba(255, 255, 255, 0.15);
+
+  /* ---- 语义色调 ---- */
+  --tone-accent-weak: rgba(0, 120, 212, 0.08);
+  --tone-accent-mid: rgba(0, 120, 212, 0.25);
+  --tone-accent-strong: rgba(0, 120, 212, 0.3);
+  --tone-success-weak: rgba(108, 203, 95, 0.15);
+  --tone-error-weak: rgba(255, 153, 164, 0.15);
+  --tone-error-strong: rgba(255, 153, 164, 0.3);
+  --tone-info-weak: rgba(96, 205, 255, 0.12);
+  --tone-info-stroke: rgba(96, 205, 255, 0.32);
+
+  /* ---- 强调色（Fluent Accent） ---- */
+  --accent: #0078d4;
+  --accent-hover: #1a86d9;
+  --accent-active: #0067b8;
+  --accent-subtle: rgba(0, 120, 212, 0.12);
+  --accent-subtle-hover: rgba(0, 120, 212, 0.18);
+  --accent-text: #ffffff;
+  --accent-light: #60cdff;
+
+  /* ---- 文本色阶 ---- */
+  --color-text: #ffffff;
+  --color-text-secondary: rgba(255, 255, 255, 0.786);
+  --color-text-muted: rgba(255, 255, 255, 0.544);
+  --color-text-disabled: rgba(255, 255, 255, 0.363);
+
+  /* ---- 状态色 ---- */
+  --level-info: #60cdff;
+  --level-success: #6ccb5f;
+  --level-warning: #fce100;
+  --level-error: #ff99a4;
+  --status-success-fill: rgba(108, 203, 95, 0.12);
+  --status-success-stroke: rgba(108, 203, 95, 0.32);
+  --status-warning-fill: rgba(252, 225, 0, 0.1);
+  --status-warning-stroke: rgba(252, 225, 0, 0.28);
+  --status-error-fill: rgba(255, 153, 164, 0.1);
+  --status-error-stroke: rgba(255, 153, 164, 0.3);
+
+  /* ---- 字体 ---- */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei",
+    -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+
+  /* ---- 圆角（卡片 8 / 控件 4） ---- */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --radius-card: 8px;
+  --radius-control: 4px;
+  --radius-pill: 9999px;
+
+  /* ---- 阴影（Fluent 层级） ---- */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-flyout: 0 8px 16px rgba(0, 0, 0, 0.28);
+  --shadow-dialog: 0 32px 64px rgba(0, 0, 0, 0.48), 0 2px 21px rgba(0, 0, 0, 0.32);
+
+  /* ---- 动效 ---- */
+  --duration-fast: 83ms;
+  --duration-normal: 167ms;
+  --duration-slow: 250ms;
+  --ease-standard: cubic-bezier(0, 0, 0, 1);
+  --transition-fast: all var(--duration-fast) var(--ease-standard);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+#app {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- 滚动条（WinUI 3 细窄样式） ---- */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--radius-pill);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.4);
+  background-clip: content-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 1px;
+  border-radius: var(--radius-control);
+}
+
+.font-mono,
+.mono-font {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   全局控件：Button
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--control-height);
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+.btn-primary,
+.btn-accent {
+  background-color: var(--accent);
+  color: var(--accent-text);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-accent:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.btn-primary:active:not(:disabled),
+.btn-accent:active:not(:disabled) {
+  background-color: var(--accent-active);
+}
+
+.btn-secondary {
+  background-color: var(--bg-control);
+  color: var(--color-text);
+  border-color: var(--border-control);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-control-hover);
+  border-color: var(--border-control-hover);
+}
+
+.btn-secondary:active:not(:disabled) {
+  background-color: var(--bg-control-active);
+}
+
+.btn-danger {
+  background-color: #c42b1c;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #d13438;
+}
+
+.btn-sm {
+  height: var(--control-height-sm);
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 6px;
+}
+
+.btn-lg {
+  height: var(--control-height-lg);
+  padding: 0 18px;
+  font-size: 13px;
+}
+
+/* ============================================================================
+   全局控件：输入框 / 下拉框
+   ========================================================================== */
+.input-control,
+.select-control {
+  height: var(--control-height);
+  padding: 0 10px;
+  background-color: var(--bg-control);
+  border: 1px solid var(--border-control);
+  border-bottom-color: rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.input-control:hover:not(:disabled),
+.select-control:hover:not(:disabled) {
+  background-color: var(--bg-control-hover);
+}
+
+.input-control:focus,
+.select-control:focus {
+  outline: none;
+  background-color: var(--bg-control-active);
+  border-color: var(--border-control);
+  border-bottom: 2px solid var(--accent);
+}
+
+.input-control:disabled,
+.select-control:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+select,
+.select-control {
+  color-scheme: dark;
+}
+
+select option,
+.select-control option {
+  background-color: #2b2b2b;
+  color: #ffffff;
+}
+
+input,
+textarea,
+code,
+pre,
+.selectable-text,
+.mono-font,
+.log-row,
+.log-message,
+.drawer-body {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ============================================================================
+   卡片与通用指示器
+   ========================================================================== */
+.winui-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-card);
+}
+
+@keyframes winui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinning {
+  animation: winui-spin 0.9s linear infinite;
+}
+
+.spinner-small {
+  display: inline-block;
+  width: var(--spinner-size, 14px);
+  height: var(--spinner-size, 14px);
+  border: 2px solid var(--spinner-border, rgba(255, 255, 255, 0.35));
+  border-top-color: var(--spinner-top, #ffffff);
+  border-radius: 50%;
+  animation: winui-spin 0.8s linear infinite;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ============================================================================
+   全局浮层提示（接管原生 title）
+   ========================================================================== */
+.app-tooltip {
+  position: fixed;
+  z-index: 10000;
+  max-width: 320px;
+  padding: 6px 9px;
+  border-radius: var(--radius-control, 4px);
+  background-color: #1b1b1b;
+  color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 17px;
+  white-space: pre-line;
+  word-break: break-word;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 90ms cubic-bezier(0, 0, 0, 1), transform 90ms cubic-bezier(0, 0, 0, 1);
+}
+
+.app-tooltip.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.app-tooltip::after {
+  content: '';
+  position: absolute;
+  left: var(--arrow-x, 50%);
+  width: 7px;
+  height: 7px;
+  background-color: #1b1b1b;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.app-tooltip[data-placement='top']::after {
+  bottom: -4px;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.app-tooltip[data-placement='bottom']::after {
+  top: -4px;
+  transform: translateX(-50%) rotate(225deg);
+}
