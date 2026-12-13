@@ -10,10 +10,13 @@ import (
 
 // AppSettings persists user paths and backup preferences.
 type AppSettings struct {
-	MCDir       string `json:"mc_dir"`
-	BackupDir   string `json:"backup_dir"`
-	BackupCache bool   `json:"backup_cache"`
-	CPUUltra    bool   `json:"cpu_ultra"`
+	MCDir               string `json:"mc_dir"`
+	BackupDir           string `json:"backup_dir"`
+	BackupCache         bool   `json:"backup_cache"`
+	BackupResourcePacks bool   `json:"backup_resourcepacks"`
+	BackupShaderPacks   bool   `json:"backup_shaderpacks"`
+	BackupSchematics    bool   `json:"backup_schematics"`
+	CPUUltra            bool   `json:"cpu_ultra"`
 }
 
 // Store manages reading and writing settings.json safely.
@@ -59,10 +62,13 @@ func DefaultBackupDir() string {
 
 func DefaultSettings() AppSettings {
 	return AppSettings{
-		MCDir:       DefaultMCDir(),
-		BackupDir:   DefaultBackupDir(),
-		BackupCache: true,
-		CPUUltra:    true,
+		MCDir:               DefaultMCDir(),
+		BackupDir:           DefaultBackupDir(),
+		BackupCache:         true,
+		BackupResourcePacks: false,
+		BackupShaderPacks:   false,
+		BackupSchematics:    false,
+		CPUUltra:            true,
 	}
 }
 

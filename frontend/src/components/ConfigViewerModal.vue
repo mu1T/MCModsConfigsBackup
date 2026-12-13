@@ -10,6 +10,11 @@ const props = defineProps<{
   visible: boolean
   mod: ModInfo | null
   initialRelPath?: string
+  directFile?: {
+    title: string
+    fullPath: string
+    relPath: string
+  } | null
 }>()
 
 const emit = defineEmits<{
@@ -122,7 +127,7 @@ const loadFileContent = async (entry: ConfigFileEntry) => {
 }
 
 const initViewer = async () => {
-  if (!props.visible || !props.mod) return
+  if (!props.visible || (!props.mod && !props.directFile)) return
   files.value = []
   activeFile.value = null
   contentData.value = null
@@ -132,8 +137,25 @@ const initViewer = async () => {
   filesLoading.value = true
 
   try {
-    const relPaths = props.mod.configs || []
-    const list = await listConfigFiles(props.mod.config_dir, relPaths)
+    if (props.directFile) {
+      const name = props.directFile.fullPath.split(/[\\/]/).pop() || props.directFile.relPath
+      const dotIdx = name.lastIndexOf('.')
+      const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : '.txt'
+      const single: ConfigFileEntry = {
+        name,
+        rel_path: props.directFile.relPath,
+        full_path: props.directFile.fullPath,
+        size: 0,
+        ext,
+        is_text: true,
+      }
+      files.value = [single]
+      await loadFileContent(single)
+      return
+    }
+
+    const relPaths = props.mod!.configs || []
+    const list = await listConfigFiles(props.mod!.config_dir, relPaths)
     files.value = list
 
     if (list.length === 0) {
@@ -162,7 +184,7 @@ const initViewer = async () => {
 }
 
 watch(
-  () => [props.visible, props.mod?.id, props.initialRelPath],
+  () => [props.visible, props.mod?.id, props.initialRelPath, props.directFile?.fullPath],
   ([vis]) => {
     if (vis) {
       void initViewer()
@@ -227,7 +249,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 <template>
   <Teleport to="body">
-    <div v-if="visible && mod" class="viewer-overlay" @click.self="emit('close')">
+    <div v-if="visible && (mod || directFile)" class="viewer-overlay" @click.self="emit('close')">
       <div
         ref="boxRef"
         class="viewer-dialog"
@@ -242,7 +264,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <SvgIcon name="file-text" :size="16" class="header-icon" />
             <div class="header-titles">
               <div class="title-row">
-                <h3 id="viewer-title" class="modal-title">{{ mod.name }}</h3>
+                <h3 id="viewer-title" class="modal-title">{{ directFile ? directFile.title : mod?.name }}</h3>
                 <span v-if="activeFile" class="format-badge mono-font">
                   {{ formatFormatBadge(activeFile.ext) }}
                 </span>
@@ -447,12 +469,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: clamp(16px, 2.5vh, 32px) clamp(16px, 3vw, 48px);
 }
 
 .viewer-dialog {
-  width: min(1040px, 94vw);
-  height: min(760px, 88vh);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   background-color: #272727;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: var(--radius-card);
@@ -562,7 +586,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .viewer-sidebar {
-  width: 230px;
+  width: clamp(220px, 18vw, 320px);
   flex-shrink: 0;
   background-color: #232323;
   border-right: 1px solid var(--border-color);
@@ -693,7 +717,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 300px;
+  width: clamp(240px, 28vw, 440px);
   height: 28px;
   padding: 0 6px 0 8px;
   background: var(--bg-control);

@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import type { AppSettings, BackupProgress, ModInfo, PrepareRestoreResult } from '../types'
+import type {
+  AppSettings,
+  BackupProgress,
+  CrossVersionExecuteResult,
+  ModInfo,
+  PackItem,
+  PrepareRestoreResult,
+} from '../types'
 import SvgIcon from '../components/SvgIcon.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import ProgressOverlay from '../components/ProgressOverlay.vue'
 import RestoreReviewModal from '../components/RestoreReviewModal.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import ConfigViewerModal from '../components/ConfigViewerModal.vue'
+import CrossVersionMigrateModal from '../components/CrossVersionMigrateModal.vue'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import { renderMcText, stripMcCodes } from '../utils/mcText'
 import {
   cancelBackup,
   commitRestore,
@@ -18,6 +27,7 @@ import {
   openPathInExplorer,
   prepareRestore,
   scanModsAndConfigs,
+  scanVersionAssets,
   scanVersions,
   selectFolder,
   subscribeToBackupProgress,
@@ -41,11 +51,15 @@ const versions = ref<string[]>([])
 const selectedVersion = ref('')
 const versionsLoading = ref(false)
 const allMods = ref<ModInfo[]>([])
+const resourcePacks = ref<PackItem[]>([])
+const shaderPacks = ref<PackItem[]>([])
+const schematics = ref<PackItem[]>([])
+const hasResourcePackOrder = ref(false)
 const hasScanned = ref(false)
 const versionChangedNotice = ref(false)
 
 const searchQuery = ref('')
-const filterTab = ref<'all' | 'config' | 'selected'>('all')
+const filterTab = ref<'all' | 'config' | 'selected' | 'resourcepacks' | 'shaderpacks' | 'schematics'>('all')
 
 // Progress overlay state
 const overlayVisible = ref(false)
@@ -68,17 +82,42 @@ const ctxMenu = ref<{ visible: boolean; x: number; y: number; mod: ModInfo | nul
 })
 
 // Built-in text config viewer state
-const viewerState = ref<{ visible: boolean; mod: ModInfo | null; initialRelPath: string }>({
+const viewerState = ref<{
+  visible: boolean
+  mod: ModInfo | null
+  initialRelPath: string
+  directFile: { title: string; fullPath: string; relPath: string } | null
+}>({
   visible: false,
   mod: null,
   initialRelPath: '',
+  directFile: null,
 })
+
+const migrateModalVisible = ref(false)
+
+const handleMigrateCompleted = async (res: CrossVersionExecuteResult) => {
+  showMessage(res.message)
+  if (selectedVersion.value) {
+    await handleScanMods()
+  }
+}
 
 const openConfigViewer = (mod: ModInfo, relPath = '') => {
   viewerState.value = {
     visible: true,
     mod,
     initialRelPath: relPath,
+    directFile: null,
+  }
+}
+
+const openDirectTextViewer = (title: string, fullPath: string, relPath: string) => {
+  viewerState.value = {
+    visible: true,
+    mod: null,
+    initialRelPath: '',
+    directFile: { title, fullPath, relPath },
   }
 }
 
@@ -87,6 +126,10 @@ let unsubscribeProgress: (() => void) | null = null
 // Computed counts & filtering
 const withConfigCount = computed(() => allMods.value.filter((m) => m.configs && m.configs.length > 0).length)
 const selectedCount = computed(() => allMods.value.filter((m) => m.selected).length)
+const selectedRPCount = computed(() => resourcePacks.value.filter((p) => p.selected).length)
+const selectedSPCount = computed(() => shaderPacks.value.filter((p) => p.selected).length)
+const selectedSchemCount = computed(() => schematics.value.filter((p) => p.selected).length)
+const isModTab = computed(() => filterTab.value === 'all' || filterTab.value === 'config' || filterTab.value === 'selected')
 
 const filteredMods = computed(() => {
   const kw = searchQuery.value.trim().toLowerCase()
@@ -99,6 +142,31 @@ const filteredMods = computed(() => {
     return false
   })
 })
+
+const filteredPacks = computed(() => {
+  const kw = searchQuery.value.trim().toLowerCase()
+  const list =
+    filterTab.value === 'resourcepacks'
+      ? resourcePacks.value
+      : filterTab.value === 'shaderpacks'
+        ? shaderPacks.value
+        : schematics.value
+  if (!kw) return list
+  return list.filter(
+    (p) =>
+      p.name.toLowerCase().includes(kw) ||
+      stripMcCodes(p.display_name || '').toLowerCase().includes(kw) ||
+      stripMcCodes(p.description || '').toLowerCase().includes(kw)
+  )
+})
+
+const formatBytes = (bytes: number) => {
+  if (!bytes || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  const val = bytes / Math.pow(1024, i)
+  return `${val >= 100 || i === 0 ? Math.round(val) : val.toFixed(1)} ${units[i]}`
+}
 
 const refreshVersions = async () => {
   const mcDir = props.settings.mc_dir
@@ -133,8 +201,12 @@ watch(
 
 watch(selectedVersion, (ver, oldVer) => {
   emit('version-change', ver)
-  if (oldVer && ver !== oldVer && allMods.value.length > 0) {
+  if (oldVer && ver !== oldVer && (allMods.value.length > 0 || hasScanned.value)) {
     allMods.value = []
+    resourcePacks.value = []
+    shaderPacks.value = []
+    schematics.value = []
+    hasResourcePackOrder.value = false
     hasScanned.value = false
     versionChangedNotice.value = true
     emit('mods-count-change', 0)
@@ -158,8 +230,18 @@ const handleOpenDir = async (dirPath: string) => {
   }
 }
 
-const toggleOption = (field: 'backup_cache' | 'cpu_ultra', val: boolean) => {
+const toggleOption = (
+  field: 'backup_cache' | 'backup_resourcepacks' | 'backup_shaderpacks' | 'backup_schematics' | 'cpu_ultra',
+  val: boolean
+) => {
   emit('update-settings', { ...props.settings, [field]: val })
+  if (field === 'backup_resourcepacks') {
+    resourcePacks.value.forEach((p) => (p.selected = val))
+  } else if (field === 'backup_shaderpacks') {
+    shaderPacks.value.forEach((p) => (p.selected = val))
+  } else if (field === 'backup_schematics') {
+    schematics.value.forEach((p) => (p.selected = val))
+  }
 }
 
 const handleScanMods = async () => {
@@ -167,22 +249,40 @@ const handleScanMods = async () => {
     showMessage('请先设置 Minecraft 目录并选择一个游戏版本', true)
     return
   }
-  overlayTitle.value = '正在扫描模组'
-  overlayText.value = `正在分析版本 [${selectedVersion.value}] 的模组与配置文件...`
+  overlayTitle.value = '正在扫描模组与资源'
+  overlayText.value = `正在分析版本 [${selectedVersion.value}] 的模组、材质包、光影包与投影...`
   overlayShowProgress.value = false
   overlayCancellable.value = false
   overlayVisible.value = true
 
   try {
-    const res = await scanModsAndConfigs(props.settings.mc_dir, selectedVersion.value)
+    const [res, assets] = await Promise.all([
+      scanModsAndConfigs(props.settings.mc_dir, selectedVersion.value),
+      scanVersionAssets(props.settings.mc_dir, selectedVersion.value),
+    ])
     allMods.value = (res.mods || []).map((m) => ({
       ...m,
       selected: m.configs && m.configs.length > 0,
     }))
+    resourcePacks.value = (assets.resource_packs?.items || []).map((p) => ({
+      ...p,
+      selected: props.settings.backup_resourcepacks,
+    }))
+    shaderPacks.value = (assets.shader_packs?.items || []).map((p) => ({
+      ...p,
+      selected: props.settings.backup_shaderpacks,
+    }))
+    schematics.value = (assets.schematics?.items || []).map((p) => ({
+      ...p,
+      selected: props.settings.backup_schematics,
+    }))
+    hasResourcePackOrder.value = Boolean(assets.has_resourcepack_order)
     hasScanned.value = true
     versionChangedNotice.value = false
     emit('mods-count-change', allMods.value.length)
-    showMessage(`扫描完成：共 ${allMods.value.length} 个模组，${withConfigCount.value} 个已匹配配置`)
+    showMessage(
+      `扫描完成：${allMods.value.length} 模组，${resourcePacks.value.length} 材质包，${shaderPacks.value.length} 光影/配置，${schematics.value.length} 投影`
+    )
   } catch (e: any) {
     showMessage(`扫描失败: ${e?.message || e}`, true)
   } finally {
@@ -191,8 +291,10 @@ const handleScanMods = async () => {
 }
 
 const selectVisibleAll = () => {
-  for (const m of filteredMods.value) {
-    m.selected = true
+  if (isModTab.value) {
+    for (const m of filteredMods.value) m.selected = true
+  } else {
+    for (const p of filteredPacks.value) p.selected = true
   }
 }
 
@@ -203,8 +305,10 @@ const selectOnlyWithConfig = () => {
 }
 
 const clearAllSelection = () => {
-  for (const m of allMods.value) {
-    m.selected = false
+  if (isModTab.value) {
+    for (const m of allMods.value) m.selected = false
+  } else {
+    for (const p of filteredPacks.value) p.selected = false
   }
 }
 
@@ -243,14 +347,22 @@ const handleBackup = async () => {
     return
   }
   const selectedIDs = allMods.value.filter((m) => m.selected).map((m) => m.id)
-  if (selectedIDs.length === 0) {
-    showMessage('未选中任何需要备份配置的模组', true)
+  const selectedRPs = resourcePacks.value.filter((p) => p.selected).map((p) => p.name)
+  const selectedSPs = shaderPacks.value.filter((p) => p.selected).map((p) => p.name)
+  const selectedSchems = schematics.value.filter((p) => p.selected).map((p) => p.name)
+
+  const useRP = selectedRPs.length > 0 || (!hasScanned.value && props.settings.backup_resourcepacks)
+  const useSP = selectedSPs.length > 0 || (!hasScanned.value && props.settings.backup_shaderpacks)
+  const useSchem = selectedSchems.length > 0 || (!hasScanned.value && props.settings.backup_schematics)
+
+  if (selectedIDs.length === 0 && !props.settings.backup_cache && !useRP && !useSP && !useSchem) {
+    showMessage('未选中任何需要备份的模组、地图缓存、材质包、光影包或投影文件', true)
     return
   }
 
   backupProgress.value = { current: 0, total: 0, filename: '正在统计待打包文件...' }
   overlayTitle.value = '正在打包备份'
-  overlayText.value = '正在分析待打包的配置物理文件...'
+  overlayText.value = '正在分析待打包的配置、缓存与资源包文件...'
   overlayShowProgress.value = true
   overlayCancellable.value = true
   overlayVisible.value = true
@@ -261,8 +373,16 @@ const handleBackup = async () => {
       selectedVersion.value,
       selectedIDs,
       props.settings.backup_dir,
-      props.settings.backup_cache,
-      props.settings.cpu_ultra
+      {
+        backup_cache: props.settings.backup_cache,
+        backup_resourcepacks: useRP,
+        backup_shaderpacks: useSP,
+        backup_schematics: useSchem,
+        selected_resourcepacks: selectedRPs,
+        selected_shaderpacks: selectedSPs,
+        selected_schematics: selectedSchems,
+        cpu_ultra: props.settings.cpu_ultra,
+      }
     )
     showMessage(res.message)
   } catch (e: any) {
@@ -390,10 +510,6 @@ onUnmounted(() => {
         <section class="master-section">
           <div class="section-head-row">
             <span class="section-heading">目录环境</span>
-            <button class="inline-action-btn" title="打开详细路径与偏好设置" @click="emit('open-settings')">
-              <SvgIcon name="sliders" :size="12" />
-              <span>完整设置</span>
-            </button>
           </div>
 
           <div class="env-path-list">
@@ -479,11 +595,22 @@ onUnmounted(() => {
           <div class="action-stack">
             <button
               class="btn btn-success btn-full"
-              :disabled="!hasScanned || selectedCount === 0"
+              :disabled="
+                !settings.mc_dir ||
+                !selectedVersion ||
+                (selectedCount === 0 &&
+                  selectedRPCount === 0 &&
+                  selectedSPCount === 0 &&
+                  selectedSchemCount === 0 &&
+                  !settings.backup_cache &&
+                  !settings.backup_resourcepacks &&
+                  !settings.backup_shaderpacks &&
+                  !settings.backup_schematics)
+              "
               @click="handleBackup"
             >
               <SvgIcon name="backup" :size="15" />
-              <span>备份选中配置{{ selectedCount > 0 ? ` (${selectedCount})` : '' }}</span>
+              <span>备份选中内容{{ selectedCount > 0 ? ` (${selectedCount} 模组)` : '' }}</span>
             </button>
 
             <button
@@ -492,31 +619,59 @@ onUnmounted(() => {
               @click="handlePrepareRestore"
             >
               <SvgIcon name="restore" :size="15" />
-              <span>还原指定备份</span>
+              <span>还原指定备份 (ZIP)</span>
+            </button>
+
+            <button
+              class="btn btn-migrate btn-full"
+              :disabled="!settings.mc_dir || versions.length < 2"
+              title="将旧版本共同模组的配置、按键、资源包与光影包直接迁移至新版本"
+              @click="migrateModalVisible = true"
+            >
+              <SvgIcon name="layers" :size="15" />
+              <span>跨版本迁移</span>
             </button>
           </div>
         </section>
 
         <!-- Section 4: Quick Options -->
         <section class="master-section master-section-footer">
-          <span class="section-heading">快捷选项</span>
-          <label class="quick-toggle" title="包含 Litematica 投影、Xaero 地图、Voxy、Distant Horizons 等数据目录">
+          <span class="section-heading">备份包含项</span>
+          <label class="quick-toggle" title="包含 Voxy、Xaero、Distant Horizons 地图缓存及 Litematica 投影目录">
             <input
               type="checkbox"
               class="winui-checkbox"
               :checked="settings.backup_cache"
               @change="toggleOption('backup_cache', ($event.target as HTMLInputElement).checked)"
             />
-            <span>备份大体积缓存与存储</span>
+            <span>地图缓存 (Voxy / Xaero / DH)</span>
           </label>
-          <label class="quick-toggle" title="总大小超过 500MB 时切换高速压缩与大缓冲区">
+          <label class="quick-toggle" title="备份当前版本的 resourcepacks 材质包">
             <input
               type="checkbox"
               class="winui-checkbox"
-              :checked="settings.cpu_ultra"
-              @change="toggleOption('cpu_ultra', ($event.target as HTMLInputElement).checked)"
+              :checked="settings.backup_resourcepacks"
+              @change="toggleOption('backup_resourcepacks', ($event.target as HTMLInputElement).checked)"
             />
-            <span>大文件 (&gt;500MB) 优化</span>
+            <span>材质包 (resourcepacks)</span>
+          </label>
+          <label class="quick-toggle" title="备份当前版本的 shaderpacks 光影包及 .txt 光影配置文件">
+            <input
+              type="checkbox"
+              class="winui-checkbox"
+              :checked="settings.backup_shaderpacks"
+              @change="toggleOption('backup_shaderpacks', ($event.target as HTMLInputElement).checked)"
+            />
+            <span>光影包及配置 (shaderpacks)</span>
+          </label>
+          <label class="quick-toggle" title="备份当前版本的 schematics 投影文件 (.litematic / .schem)">
+            <input
+              type="checkbox"
+              class="winui-checkbox"
+              :checked="settings.backup_schematics"
+              @change="toggleOption('backup_schematics', ($event.target as HTMLInputElement).checked)"
+            />
+            <span>投影文件 (schematics)</span>
           </label>
         </section>
       </aside>
@@ -538,7 +693,7 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <div class="filter-segments" role="tablist" aria-label="模组筛选">
+          <div class="filter-segments" role="tablist" aria-label="内容筛选">
             <button
               class="filter-seg"
               :class="{ active: filterTab === 'all' }"
@@ -551,116 +706,283 @@ onUnmounted(() => {
               :class="{ active: filterTab === 'config' }"
               @click="filterTab = 'config'"
             >
-              有配置文件 <span class="seg-count">{{ withConfigCount }}</span>
+              有配置 <span class="seg-count">{{ withConfigCount }}</span>
             </button>
             <button
               class="filter-seg"
               :class="{ active: filterTab === 'selected' }"
               @click="filterTab = 'selected'"
             >
-              已选中 <span class="seg-count">{{ selectedCount }}</span>
+              已选模组 <span class="seg-count">{{ selectedCount }}</span>
+            </button>
+            <span class="seg-divider" aria-hidden="true" />
+            <button
+              class="filter-seg"
+              :class="{ active: filterTab === 'resourcepacks' }"
+              title="自定义选择要备份的材质包（自动记忆 MC 加载顺序）"
+              @click="filterTab = 'resourcepacks'"
+            >
+              材质包 <span class="seg-count">{{ selectedRPCount }}/{{ resourcePacks.length }}</span>
+            </button>
+            <button
+              class="filter-seg"
+              :class="{ active: filterTab === 'shaderpacks' }"
+              title="自定义选择要备份的光影包并查看光影 .txt 配置文件"
+              @click="filterTab = 'shaderpacks'"
+            >
+              光影包 <span class="seg-count">{{ selectedSPCount }}/{{ shaderPacks.length }}</span>
+            </button>
+            <button
+              class="filter-seg"
+              :class="{ active: filterTab === 'schematics' }"
+              title="自定义选择要备份的 Litematica 投影文件"
+              @click="filterTab = 'schematics'"
+            >
+              投影 <span class="seg-count">{{ selectedSchemCount }}/{{ schematics.length }}</span>
             </button>
           </div>
         </div>
 
         <!-- Bulk Selection Sub-bar -->
-        <div v-if="allMods.length > 0" class="selection-bar">
-          <span class="selection-summary">
+        <div v-if="hasScanned" class="selection-bar">
+          <span v-if="isModTab" class="selection-summary">
             当前显示 <strong class="mono-font">{{ filteredMods.length }}</strong> 个模组 · 右键列表项可快速定位 JAR 与配置文件
+          </span>
+          <span v-else-if="filterTab === 'resourcepacks'" class="selection-summary">
+            共 <strong class="mono-font">{{ filteredPacks.length }}</strong> 个材质包
+            <span v-if="hasResourcePackOrder" class="order-hint"> · 备份时自动记忆 options.txt 材质包加载顺序</span>
+          </span>
+          <span v-else-if="filterTab === 'shaderpacks'" class="selection-summary">
+            共 <strong class="mono-font">{{ filteredPacks.length }}</strong> 项光影/配置 · 点击配置标签或眼睛图标可直接查看光影参数
+          </span>
+          <span v-else class="selection-summary">
+            共 <strong class="mono-font">{{ filteredPacks.length }}</strong> 项投影文件/目录
           </span>
           <div class="selection-actions">
             <button class="text-btn" @click="selectVisibleAll">全选当前</button>
-            <button class="text-btn" @click="selectOnlyWithConfig">仅选有配置</button>
+            <button v-if="isModTab" class="text-btn" @click="selectOnlyWithConfig">仅选有配置</button>
             <button class="text-btn" @click="clearAllSelection">清空勾选</button>
           </div>
         </div>
 
-        <!-- Mod List Container -->
+        <!-- List Container -->
         <div class="mod-list-scroll">
           <div v-if="!hasScanned" class="empty-state">
             <div class="empty-icon-wrap">
               <SvgIcon name="package" :size="28" />
             </div>
             <p class="empty-title">
-              {{ versionChangedNotice ? '版本已更改，请重新扫描' : '尚未扫描模组列表' }}
+              {{ versionChangedNotice ? '版本已更改，请重新扫描' : '尚未扫描模组与资源列表' }}
             </p>
             <p class="empty-desc">
-              在左侧确认 .minecraft 目录与目标版本后，点击「扫描模组及配置」即可自动匹配配置文件与缓存目录
+              在左侧确认 .minecraft 目录与目标版本后，点击「扫描模组及配置」即可查看模组、材质包、光影包与投影文件
             </p>
           </div>
 
-          <div v-else-if="filteredMods.length === 0" class="empty-state">
-            <div class="empty-icon-wrap">
-              <SvgIcon name="search" :size="24" />
-            </div>
-            <p class="empty-title">未找到匹配的模组</p>
-            <p class="empty-desc">尝试调整搜索关键字或切换上方筛选标签</p>
-          </div>
-
-          <div v-else class="mod-list">
-            <div
-              v-for="mod in filteredMods"
-              :key="`${mod.id}-${mod.jar_name}`"
-              class="mod-row"
-              :class="{ 'is-selected': mod.selected, 'has-config': mod.configs && mod.configs.length > 0 }"
-              @contextmenu.prevent="openContextMenu($event, mod)"
-            >
-              <label class="mod-chk-wrap" @click.stop>
-                <input v-model="mod.selected" type="checkbox" class="winui-checkbox" />
-              </label>
-
-              <div class="mod-icon-box">
-                <img v-if="mod.icon" :src="`data:image/png;base64,${mod.icon}`" :alt="mod.name" />
-                <span v-else class="fallback-icon">{{ (mod.name || mod.id || '?').charAt(0).toUpperCase() }}</span>
+          <!-- Mods View -->
+          <template v-else-if="isModTab">
+            <div v-if="filteredMods.length === 0" class="empty-state">
+              <div class="empty-icon-wrap">
+                <SvgIcon name="search" :size="24" />
               </div>
+              <p class="empty-title">未找到匹配的模组</p>
+              <p class="empty-desc">尝试调整搜索关键字或切换上方筛选标签</p>
+            </div>
 
-              <div class="mod-info">
-                <div class="mod-title-line">
-                  <span class="mod-name">{{ mod.name }}</span>
-                  <span class="mod-ver mono-font">{{ mod.version || '未知版本' }}</span>
-                  <span class="mod-id mono-font">{{ mod.id }}</span>
+            <div v-else class="mod-list">
+              <div
+                v-for="mod in filteredMods"
+                :key="`${mod.id}-${mod.jar_name}`"
+                class="mod-row"
+                :class="{ 'is-selected': mod.selected, 'has-config': mod.configs && mod.configs.length > 0 }"
+                @contextmenu.prevent="openContextMenu($event, mod)"
+              >
+                <label class="mod-chk-wrap" @click.stop>
+                  <input v-model="mod.selected" type="checkbox" class="winui-checkbox" />
+                </label>
+
+                <div class="mod-icon-box">
+                  <img v-if="mod.icon" :src="`data:image/png;base64,${mod.icon}`" :alt="mod.name" />
+                  <span v-else class="fallback-icon">{{ (mod.name || mod.id || '?').charAt(0).toUpperCase() }}</span>
                 </div>
-                <div class="mod-configs-line">
-                  <template v-if="mod.configs && mod.configs.length > 0">
+
+                <div class="mod-info">
+                  <div class="mod-title-line">
+                    <span class="mod-name">{{ mod.name }}</span>
+                    <span class="mod-ver mono-font">{{ mod.version || '未知版本' }}</span>
+                    <span class="mod-id mono-font">{{ mod.id }}</span>
+                  </div>
+                  <div class="mod-configs-line">
+                    <template v-if="mod.configs && mod.configs.length > 0">
+                      <button
+                        v-for="cfg in mod.configs.slice(0, 4)"
+                        :key="cfg"
+                        class="cfg-chip mono-font"
+                        :title="`点击在内置查看器中预览: ${cfg}`"
+                        @click.stop="openConfigViewer(mod, cfg)"
+                      >
+                        {{ formatConfigTag(cfg) }}
+                      </button>
+                      <span v-if="mod.configs.length > 4" class="cfg-more mono-font">
+                        +{{ mod.configs.length - 4 }} 项
+                      </span>
+                    </template>
+                    <span v-else class="no-config-text">未匹配到配置文件</span>
+                  </div>
+                </div>
+
+                <div class="mod-right-col">
+                  <span v-if="mod.configs && mod.configs.length > 0" class="matched-badge">
+                    已匹配 {{ mod.configs.length }} 项
+                  </span>
+                  <button
+                    v-if="mod.configs && mod.configs.length > 0"
+                    class="row-action-btn"
+                    title="在内置文本查看器中预览配置"
+                    @click.stop="openConfigViewer(mod, mod.configs[0])"
+                  >
+                    <SvgIcon name="eye" :size="14" />
+                  </button>
+                  <button
+                    class="row-action-btn"
+                    title="在资源管理器中定位 JAR 文件"
+                    @click.stop="handleLocateJar(mod)"
+                  >
+                    <SvgIcon name="folder" :size="14" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- Resource Packs / Shader Packs / Schematics View -->
+          <template v-else>
+            <div v-if="filteredPacks.length === 0" class="empty-state">
+              <div class="empty-icon-wrap">
+                <SvgIcon name="archive" :size="24" />
+              </div>
+              <p class="empty-title">
+                {{
+                  filterTab === 'resourcepacks'
+                    ? '未找到材质包'
+                    : filterTab === 'shaderpacks'
+                      ? '未找到光影包或光影配置文件'
+                      : '未找到投影文件'
+                }}
+              </p>
+              <p class="empty-desc">请确认当前版本目录或全局 .minecraft 目录下是否存在对应文件</p>
+            </div>
+
+            <div v-else class="mod-list">
+              <div
+                v-for="pack in filteredPacks"
+                :key="pack.name"
+                class="mod-row pack-row"
+                :class="{ 'is-selected': pack.selected }"
+              >
+                <label class="mod-chk-wrap" @click.stop>
+                  <input v-model="pack.selected" type="checkbox" class="winui-checkbox" />
+                </label>
+
+                <div class="pack-icon-box" :class="{ 'is-shader': filterTab === 'shaderpacks' && !pack.is_config }">
+                  <img
+                    v-if="pack.icon"
+                    :src="`data:image/png;base64,${pack.icon}`"
+                    :alt="stripMcCodes(pack.display_name || pack.name)"
+                    class="pixel-art-icon"
+                  />
+                  <SvgIcon
+                    v-else
+                    :name="
+                      pack.is_config
+                        ? 'file-text'
+                        : filterTab === 'shaderpacks'
+                          ? 'zap'
+                          : pack.is_dir
+                            ? 'folder'
+                            : 'archive'
+                    "
+                    :size="18"
+                  />
+                </div>
+
+                <div class="mod-info">
+                  <div class="mod-title-line">
+                    <span
+                      class="mod-name mc-styled-text"
+                      v-html="renderMcText(pack.display_name || pack.name)"
+                    />
+                    <span v-if="pack.mc_version" class="mc-ver-badge mono-font">MC {{ pack.mc_version }}</span>
+                    <span v-if="pack.is_config" class="matched-badge">光影配置</span>
+                    <span v-else-if="pack.is_dir" class="mod-ver">文件夹</span>
+                    <span class="mod-ver mono-font">{{ formatBytes(pack.size) }}</span>
+                  </div>
+
+                  <div
+                    v-if="pack.description"
+                    class="pack-desc mc-styled-text"
+                    v-html="renderMcText(pack.description)"
+                  />
+
+                  <div
+                    v-if="pack.companion_config_path || (pack.features && pack.features.length > 0)"
+                    class="mod-configs-line"
+                  >
                     <button
-                      v-for="cfg in mod.configs.slice(0, 4)"
-                      :key="cfg"
+                      v-if="pack.companion_config_path"
                       class="cfg-chip mono-font"
-                      :title="`点击在内置查看器中预览: ${cfg}`"
-                      @click.stop="openConfigViewer(mod, cfg)"
+                      :title="`点击在内置查看器中查看光影配置: ${pack.companion_config_name}`"
+                      @click.stop="
+                        openDirectTextViewer(
+                          stripMcCodes(pack.display_name || pack.name),
+                          pack.companion_config_path!,
+                          `shaderpacks/${pack.companion_config_name}`
+                        )
+                      "
                     >
-                      {{ formatConfigTag(cfg) }}
+                      查看配置: {{ pack.companion_config_name }}
                     </button>
-                    <span v-if="mod.configs.length > 4" class="cfg-more mono-font">
-                      +{{ mod.configs.length - 4 }} 项
+                    <span v-for="feat in pack.features || []" :key="feat" class="shader-feat-pill">
+                      {{ feat }}
                     </span>
-                  </template>
-                  <span v-else class="no-config-text">未匹配到配置文件</span>
+                  </div>
+                </div>
+
+                <div class="mod-right-col">
+                  <button
+                    v-if="pack.is_config && pack.full_path"
+                    class="row-action-btn"
+                    title="在内置文本查看器中查看光影配置文件"
+                    @click.stop="openDirectTextViewer(pack.name, pack.full_path, pack.archive_rel || pack.name)"
+                  >
+                    <SvgIcon name="eye" :size="14" />
+                  </button>
+                  <button
+                    v-else-if="pack.companion_config_path"
+                    class="row-action-btn"
+                    title="查看配套光影配置文件"
+                    @click.stop="
+                      openDirectTextViewer(
+                        pack.name,
+                        pack.companion_config_path,
+                        `shaderpacks/${pack.companion_config_name}`
+                      )
+                    "
+                  >
+                    <SvgIcon name="eye" :size="14" />
+                  </button>
+                  <button
+                    v-if="pack.full_path"
+                    class="row-action-btn"
+                    title="在资源管理器中定位"
+                    @click.stop="locateModFile(pack.full_path)"
+                  >
+                    <SvgIcon name="folder" :size="14" />
+                  </button>
                 </div>
               </div>
-
-              <div class="mod-right-col">
-                <span v-if="mod.configs && mod.configs.length > 0" class="matched-badge">
-                  已匹配 {{ mod.configs.length }} 项
-                </span>
-                <button
-                  v-if="mod.configs && mod.configs.length > 0"
-                  class="row-action-btn"
-                  title="在内置文本查看器中预览配置"
-                  @click.stop="openConfigViewer(mod, mod.configs[0])"
-                >
-                  <SvgIcon name="eye" :size="14" />
-                </button>
-                <button
-                  class="row-action-btn"
-                  title="在资源管理器中定位 JAR 文件"
-                  @click.stop="handleLocateJar(mod)"
-                >
-                  <SvgIcon name="folder" :size="14" />
-                </button>
-              </div>
             </div>
-          </div>
+          </template>
         </div>
       </section>
     </div>
@@ -681,7 +1003,18 @@ onUnmounted(() => {
       :visible="viewerState.visible"
       :mod="viewerState.mod"
       :initial-rel-path="viewerState.initialRelPath"
+      :direct-file="viewerState.directFile"
       @close="viewerState.visible = false"
+    />
+
+    <CrossVersionMigrateModal
+      :visible="migrateModalVisible"
+      :mc-dir="settings.mc_dir"
+      :backup-dir="settings.backup_dir"
+      :versions="versions"
+      :current-version="selectedVersion"
+      @close="migrateModalVisible = false"
+      @completed="handleMigrateCompleted"
     />
 
     <ProgressOverlay
@@ -1002,6 +1335,18 @@ onUnmounted(() => {
   background-color: #15944f;
 }
 
+.btn-migrate {
+  background-color: var(--accent-subtle);
+  color: var(--accent-light);
+  border-color: rgba(0, 120, 212, 0.42);
+}
+
+.btn-migrate:hover:not(:disabled) {
+  background-color: var(--accent-subtle-hover);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 .action-stack {
   display: flex;
   flex-direction: column;
@@ -1115,8 +1460,20 @@ onUnmounted(() => {
 .filter-segments {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 5px;
   flex-shrink: 0;
+}
+
+.seg-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--divider);
+  margin: 0 2px;
+}
+
+.order-hint {
+  color: var(--level-success);
 }
 
 .filter-seg {
@@ -1286,6 +1643,66 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.pack-icon-box {
+  width: 42px;
+  height: 42px;
+  border-radius: 6px;
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+.pack-icon-box.is-shader {
+  background: linear-gradient(135deg, rgba(255, 170, 0, 0.16), rgba(96, 205, 255, 0.16));
+  border-color: rgba(255, 170, 0, 0.3);
+  color: #ffca58;
+}
+
+.pixel-art-icon {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+.mc-styled-text {
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
+}
+
+.pack-desc {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mc-ver-badge {
+  font-size: 10.5px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--tone-info-weak);
+  border: 1px solid var(--tone-info-stroke);
+  color: var(--level-info);
+  flex-shrink: 0;
+}
+
+.shader-feat-pill {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  color: var(--color-text-secondary);
 }
 
 .fallback-icon {

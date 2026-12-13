@@ -1,14 +1,19 @@
 import type {
   AppInfo,
   AppSettings,
+  BackupOptions,
   BackupProgress,
   BackupResult,
   ConfigFileEntry,
   ConfigTextContent,
+  CrossVersionExecuteRequest,
+  CrossVersionExecuteResult,
+  CrossVersionPrepareResult,
   LogEntry,
   PrepareRestoreResult,
   RestoreResult,
   ScanResult,
+  VersionAssets,
 } from '../types'
 
 export const isWailsAvailable = (): boolean => {
@@ -59,6 +64,9 @@ export async function getSettings(): Promise<AppSettings> {
     mc_dir: 'C:\\Users\\Demo\\AppData\\Roaming\\.minecraft',
     backup_dir: 'D:\\MCBackups',
     backup_cache: true,
+    backup_resourcepacks: false,
+    backup_shaderpacks: false,
+    backup_schematics: false,
     cpu_ultra: true,
   }
 }
@@ -134,6 +142,18 @@ export async function scanModsAndConfigs(mcPath: string, selectedVersion: string
   }
 }
 
+export async function scanVersionAssets(mcPath: string, selectedVersion: string): Promise<VersionAssets> {
+  if (appApi()?.ScanVersionAssets) {
+    return await appApi()!.ScanVersionAssets(mcPath, selectedVersion)
+  }
+  return {
+    resource_packs: { source_dir: '', target_dir: '', shared_dir: false, items: [] },
+    shader_packs: { source_dir: '', target_dir: '', shared_dir: false, items: [] },
+    schematics: { source_dir: '', target_dir: '', shared_dir: false, items: [] },
+    has_resourcepack_order: false,
+  }
+}
+
 export async function locateModFile(jarPath: string): Promise<void> {
   if (appApi()?.LocateModFile) {
     await appApi()!.LocateModFile(jarPath)
@@ -182,11 +202,10 @@ export async function executeBackup(
   selectedVersion: string,
   selectedIDs: string[],
   backupDir: string,
-  backupCache: boolean,
-  cpuUltra: boolean
+  opts: BackupOptions
 ): Promise<BackupResult> {
   if (appApi()?.ExecuteBackup) {
-    return await appApi()!.ExecuteBackup(mcPath, selectedVersion, selectedIDs, backupDir, backupCache, cpuUltra)
+    return await appApi()!.ExecuteBackup(mcPath, selectedVersion, selectedIDs, backupDir, opts)
   }
   throw new Error('Wails runtime unavailable')
 }
@@ -212,6 +231,27 @@ export async function commitRestore(
 ): Promise<RestoreResult> {
   if (appApi()?.CommitRestore) {
     return await appApi()!.CommitRestore(mcPath, selectedVersion, zipPath, approvedFiles)
+  }
+  throw new Error('Wails runtime unavailable')
+}
+
+export async function prepareCrossVersionMigrate(
+  mcPath: string,
+  sourceVersion: string,
+  targetVersion: string
+): Promise<CrossVersionPrepareResult> {
+  if (appApi()?.PrepareCrossVersionMigrate) {
+    return await appApi()!.PrepareCrossVersionMigrate(mcPath, sourceVersion, targetVersion)
+  }
+  throw new Error('Wails runtime unavailable')
+}
+
+export async function executeCrossVersionMigrate(
+  mcPath: string,
+  req: CrossVersionExecuteRequest
+): Promise<CrossVersionExecuteResult> {
+  if (appApi()?.ExecuteCrossVersionMigrate) {
+    return await appApi()!.ExecuteCrossVersionMigrate(mcPath, req)
   }
   throw new Error('Wails runtime unavailable')
 }

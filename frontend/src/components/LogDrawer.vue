@@ -25,6 +25,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   scan: '扫描',
   backup: '备份',
   restore: '还原',
+  migrate: '跨版本迁移',
   settings: '设置',
   explorer: '资源管理器',
 }

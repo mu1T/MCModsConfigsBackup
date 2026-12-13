@@ -9,6 +9,7 @@ import (
 	"mcmodsbackup/internal/app"
 	"mcmodsbackup/internal/backup"
 	"mcmodsbackup/internal/logger"
+	"mcmodsbackup/internal/migrate"
 	"mcmodsbackup/internal/scanner"
 	"mcmodsbackup/internal/settings"
 	"mcmodsbackup/internal/viewer"
@@ -92,6 +93,10 @@ func (a *App) ScanModsAndConfigs(mcPath, selectedVersion string) (*scanner.ScanR
 	return a.service.ScanModsAndConfigs(mcPath, selectedVersion)
 }
 
+func (a *App) ScanVersionAssets(mcPath, selectedVersion string) *app.VersionAssets {
+	return a.service.ScanVersionAssets(mcPath, selectedVersion)
+}
+
 func (a *App) LocateModFile(jarPath string) error {
 	return a.service.LocateModFile(jarPath)
 }
@@ -112,9 +117,9 @@ func (a *App) ExecuteBackup(
 	mcPath, selectedVersion string,
 	selectedIDs []string,
 	backupDir string,
-	backupCache, cpuUltra bool,
+	opts backup.BackupOptions,
 ) (*backup.BackupResult, error) {
-	return a.service.ExecuteBackup(mcPath, selectedVersion, selectedIDs, backupDir, backupCache, cpuUltra)
+	return a.service.ExecuteBackup(mcPath, selectedVersion, selectedIDs, backupDir, opts)
 }
 
 func (a *App) CancelBackup() {
@@ -144,4 +149,12 @@ func (a *App) PrepareRestore(mcPath, selectedVersion string) (*backup.PrepareRes
 
 func (a *App) CommitRestore(mcPath, selectedVersion, zipPath string, approvedFiles []string) (*backup.RestoreResult, error) {
 	return a.service.CommitRestore(mcPath, selectedVersion, zipPath, approvedFiles)
+}
+
+func (a *App) PrepareCrossVersionMigrate(mcPath, sourceVersion, targetVersion string) (*migrate.PrepareResult, error) {
+	return a.service.PrepareCrossVersionMigrate(mcPath, sourceVersion, targetVersion)
+}
+
+func (a *App) ExecuteCrossVersionMigrate(mcPath string, req migrate.ExecuteRequest) (*migrate.ExecuteResult, error) {
+	return a.service.ExecuteCrossVersionMigrate(mcPath, req)
 }

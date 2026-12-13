@@ -27,6 +27,9 @@ const appSettings = ref<AppSettings>({
   mc_dir: '',
   backup_dir: '',
   backup_cache: true,
+  backup_resourcepacks: false,
+  backup_shaderpacks: false,
+  backup_schematics: false,
   cpu_ultra: true,
 })
 

@@ -119,12 +119,42 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
             <label class="toggle-card">
               <div class="toggle-info">
-                <span class="toggle-title">备份大体积缓存与存储文件</span>
+                <span class="toggle-title">备份地图缓存与投影数据</span>
                 <span class="toggle-desc">
-                  包含 Litematica 投影 (schematics)、Xaero 地图/路径点、Voxy、Distant Horizons 等数据目录
+                  包含 Voxy LOD 缓存、Xaero 地图/路径点、Distant Horizons 服务器缓存与 Litematica 投影 (schematics)
                 </span>
               </div>
               <input v-model="draft.backup_cache" type="checkbox" class="winui-checkbox" />
+            </label>
+
+            <label class="toggle-card">
+              <div class="toggle-info">
+                <span class="toggle-title">备份材质包 (resourcepacks)</span>
+                <span class="toggle-desc">
+                  将当前版本的材质包一并打包进备份压缩包（.zip 材质包自动采用存储模式以加速打包）
+                </span>
+              </div>
+              <input v-model="draft.backup_resourcepacks" type="checkbox" class="winui-checkbox" />
+            </label>
+
+            <label class="toggle-card">
+              <div class="toggle-info">
+                <span class="toggle-title">备份光影包 (shaderpacks)</span>
+                <span class="toggle-desc">
+                  将当前版本的光影包及其光影参数配置文件 (.txt) 一并打包进备份压缩包
+                </span>
+              </div>
+              <input v-model="draft.backup_shaderpacks" type="checkbox" class="winui-checkbox" />
+            </label>
+
+            <label class="toggle-card">
+              <div class="toggle-info">
+                <span class="toggle-title">备份投影文件 (schematics)</span>
+                <span class="toggle-desc">
+                  默认勾选 Litematica / WorldEdit 投影文件 (.litematic / .schem / .nbt)
+                </span>
+              </div>
+              <input v-model="draft.backup_schematics" type="checkbox" class="winui-checkbox" />
             </label>
 
             <label class="toggle-card">

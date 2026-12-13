@@ -10,6 +10,8 @@ import (
 
 	"mcmodsbackup/internal/backup"
 	"mcmodsbackup/internal/logger"
+	"mcmodsbackup/internal/mcdata"
+	"mcmodsbackup/internal/migrate"
 	"mcmodsbackup/internal/scanner"
 	"mcmodsbackup/internal/settings"
 	"mcmodsbackup/internal/system"
@@ -124,6 +126,27 @@ func (s *Service) ScanVersions(mcPath string) ([]string, error) {
 	return dirs, nil
 }
 
+// VersionAssets bundles resourcepacks, shaderpacks, schematics, and options.txt resourcepack order for a version.
+type VersionAssets struct {
+	ResourcePacks        mcdata.PackGroup `json:"resource_packs"`
+	ShaderPacks          mcdata.PackGroup `json:"shader_packs"`
+	Schematics           mcdata.PackGroup `json:"schematics"`
+	HasResourcePackOrder bool             `json:"has_resourcepack_order"`
+}
+
+func (s *Service) ScanVersionAssets(mcPath, selectedVersion string) *VersionAssets {
+	rp := mcdata.DiscoverPacks(mcPath, selectedVersion, "", "resourcepacks")
+	sp := mcdata.DiscoverPacks(mcPath, selectedVersion, "", "shaderpacks")
+	sc := mcdata.DiscoverSchematics(mcPath, selectedVersion, "")
+	order := mcdata.ReadResourcePackOrder(mcPath, selectedVersion)
+	return &VersionAssets{
+		ResourcePacks:        rp,
+		ShaderPacks:          sp,
+		Schematics:           sc,
+		HasResourcePackOrder: order.HasOrder(),
+	}
+}
+
 func (s *Service) ScanModsAndConfigs(mcPath, selectedVersion string) (*scanner.ScanResult, error) {
 	s.log(logger.LevelInfo, "scan", selectedVersion, fmt.Sprintf("开始扫描版本 [%s] 的模组与配置...", selectedVersion))
 	res, err := scanner.ScanAllMods(mcPath, selectedVersion)
@@ -200,15 +223,11 @@ func (s *Service) ExecuteBackup(
 	mcPath, selectedVersion string,
 	selectedIDs []string,
 	backupDir string,
-	backupCache, cpuUltra bool,
+	opts backup.BackupOptions,
 ) (*backup.BackupResult, error) {
 	s.cacheMu.RLock()
 	cache := s.currentModsCache
 	s.cacheMu.RUnlock()
-
-	if len(cache) == 0 {
-		return nil, errors.New("暂无扫描缓存，请先扫描模组及配置")
-	}
 
 	idSet := make(map[string]struct{}, len(selectedIDs))
 	for _, id := range selectedIDs {
@@ -220,8 +239,9 @@ func (s *Service) ExecuteBackup(
 			selectedMods = append(selectedMods, m)
 		}
 	}
-	if len(selectedMods) == 0 {
-		return nil, errors.New("未选中任何模组")
+	hasCustom := len(opts.SelectedResourcePacks) > 0 || len(opts.SelectedShaderPacks) > 0 || len(opts.SelectedSchematics) > 0
+	if len(selectedMods) == 0 && !opts.BackupCache && !opts.BackupResourcePacks && !opts.BackupShaderPacks && !opts.BackupSchematics && !hasCustom {
+		return nil, errors.New("未选中任何模组或资源项")
 	}
 
 	bCtx, cancel := context.WithCancel(context.Background())
@@ -236,9 +256,10 @@ func (s *Service) ExecuteBackup(
 	}()
 
 	s.log(logger.LevelInfo, "backup", selectedVersion,
-		fmt.Sprintf("开始备份版本 [%s]（已选 %d 个模组，大体积缓存=%v，大文件优化=%v）", selectedVersion, len(selectedMods), backupCache, cpuUltra))
+		fmt.Sprintf("开始备份版本 [%s]（模组=%d，地图缓存=%v，材质包=%v，光影包=%v，大文件优化=%v）",
+			selectedVersion, len(selectedMods), opts.BackupCache, opts.BackupResourcePacks, opts.BackupShaderPacks, opts.CPUUltra))
 
-	res, err := backup.ExecuteBackup(bCtx, selectedVersion, selectedMods, backupDir, backupCache, cpuUltra, func(p backup.ProgressPayload) {
+	res, err := backup.ExecuteBackup(bCtx, mcPath, selectedVersion, selectedMods, backupDir, opts, func(p backup.ProgressPayload) {
 		s.emit(EventBackupProgress, p)
 	})
 	if err != nil {
@@ -275,5 +296,31 @@ func (s *Service) CommitRestore(mcPath, selectedVersion, zipPath string, approve
 		return nil, err
 	}
 	s.log(logger.LevelSuccess, "restore", selectedVersion, res.Message)
+	return res, nil
+}
+
+func (s *Service) PrepareCrossVersionMigrate(mcPath, sourceVersion, targetVersion string) (*migrate.PrepareResult, error) {
+	s.log(logger.LevelInfo, "migrate", fmt.Sprintf("%s -> %s", sourceVersion, targetVersion),
+		fmt.Sprintf("正在对比 [%s] 与 [%s] 的共同模组、按键、资源包与光影包...", sourceVersion, targetVersion))
+	res, err := migrate.PrepareCrossVersionMigrate(mcPath, sourceVersion, targetVersion)
+	if err != nil {
+		s.log(logger.LevelError, "migrate", targetVersion, fmt.Sprintf("跨版本分析失败: %v", err))
+		return nil, err
+	}
+	s.log(logger.LevelSuccess, "migrate", targetVersion,
+		fmt.Sprintf("分析完成：共同模组 %d 个（已跳过源独有 %d 个），可迁移配置 %d 项，资源包 %d 个，光影包 %d 个",
+			res.CommonModCount, res.SourceOnlyCount, len(res.ConfigItems), len(res.ResourcePacks.Items), len(res.ShaderPacks.Items)))
+	return res, nil
+}
+
+func (s *Service) ExecuteCrossVersionMigrate(mcPath string, req migrate.ExecuteRequest) (*migrate.ExecuteResult, error) {
+	s.log(logger.LevelInfo, "migrate", fmt.Sprintf("%s -> %s", req.SourceVersion, req.TargetVersion),
+		fmt.Sprintf("开始执行跨版本迁移 (%s -> %s)...", req.SourceVersion, req.TargetVersion))
+	res, err := migrate.ExecuteCrossVersionMigrate(mcPath, req)
+	if err != nil {
+		s.log(logger.LevelError, "migrate", req.TargetVersion, fmt.Sprintf("跨版本迁移失败: %v", err))
+		return nil, err
+	}
+	s.log(logger.LevelSuccess, "migrate", req.TargetVersion, res.Message)
 	return res, nil
 }

@@ -21,6 +21,28 @@ useFocusTrap(
 )
 
 const selectedMismatched = ref<Record<string, boolean>>({})
+const selectedExtras = ref<Record<string, boolean>>({})
+const restoreRPOrder = ref(true)
+
+const uniqueMismatched = computed(() => {
+  if (!props.data?.mismatched_mods) return []
+  const byRel = new Map<string, { mod_names: string[]; backup_ver: string; target_ver: string; src_rel: string; is_cache: boolean }>()
+  for (const m of props.data.mismatched_mods) {
+    const existing = byRel.get(m.src_rel)
+    if (existing) {
+      if (!existing.mod_names.includes(m.mod_name)) existing.mod_names.push(m.mod_name)
+    } else {
+      byRel.set(m.src_rel, {
+        mod_names: [m.mod_name],
+        backup_ver: m.backup_ver,
+        target_ver: m.target_ver,
+        src_rel: m.src_rel,
+        is_cache: !m.src_rel.startsWith('config/'),
+      })
+    }
+  }
+  return Array.from(byRel.values())
+})
 
 watch(
   () => props.data,
@@ -28,10 +50,26 @@ watch(
     const map: Record<string, boolean> = {}
     if (val?.mismatched_mods) {
       val.mismatched_mods.forEach((m) => {
-        map[m.src_rel] = true
+        map[m.src_rel] = m.src_rel.startsWith('config/')
       })
     }
     selectedMismatched.value = map
+
+    const extMap: Record<string, boolean> = {}
+    val?.map_caches?.forEach((c) => {
+      extMap[c.src_rel] = true
+    })
+    val?.resource_packs?.forEach((r) => {
+      extMap[r.src_rel] = true
+    })
+    val?.shader_packs?.forEach((s) => {
+      extMap[s.src_rel] = true
+    })
+    val?.schematics?.forEach((sc) => {
+      extMap[sc.src_rel] = true
+    })
+    selectedExtras.value = extMap
+    restoreRPOrder.value = Boolean(val?.has_resourcepack_order)
   },
   { immediate: true }
 )
@@ -44,13 +82,19 @@ const zipFileName = computed(() => {
 
 const approvedList = computed(() => {
   if (!props.data) return []
-  const out = [...props.data.ready_files]
-  for (const m of props.data.mismatched_mods) {
+  const out = new Set<string>(props.data.ready_files)
+  for (const m of uniqueMismatched.value) {
     if (selectedMismatched.value[m.src_rel]) {
-      out.push(m.src_rel)
+      out.add(m.src_rel)
     }
   }
-  return out
+  for (const [rel, checked] of Object.entries(selectedExtras.value)) {
+    if (checked) out.add(rel)
+  }
+  if (props.data.has_resourcepack_order && restoreRPOrder.value) {
+    out.add('__resourcepacks_order__')
+  }
+  return Array.from(out)
 })
 
 const toggleAllMismatched = (checked: boolean) => {
@@ -132,13 +176,80 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                 </div>
               </div>
               <div class="review-list">
-                <label v-for="m in data.mismatched_mods" :key="`${m.mod_id}-${m.src_rel}`" class="mismatch-row">
+                <label v-for="m in uniqueMismatched" :key="m.src_rel" class="mismatch-row">
                   <input v-model="selectedMismatched[m.src_rel]" type="checkbox" class="winui-checkbox" />
                   <div class="mismatch-info">
-                    <div class="mismatch-name">{{ m.mod_name }}</div>
+                    <div class="mismatch-name">
+                      {{ m.mod_names.join(' / ') }}
+                      <span v-if="m.is_cache" class="cache-tag">缓存目录</span>
+                    </div>
                     <div class="mismatch-meta mono-font">
                       备份: {{ m.backup_ver || '未知' }} → 当前: {{ m.target_ver || '未知' }} · {{ m.src_rel }}
                     </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div v-if="data.map_caches && data.map_caches.length > 0" class="review-section">
+              <div class="section-head">
+                <span class="section-title">地图缓存 (Voxy / Xaero / Distant Horizons)</span>
+              </div>
+              <div class="review-list">
+                <label v-for="c in data.map_caches" :key="c.src_rel" class="mismatch-row">
+                  <input v-model="selectedExtras[c.src_rel]" type="checkbox" class="winui-checkbox" />
+                  <div class="mismatch-info">
+                    <div class="mismatch-name">{{ c.label }}</div>
+                    <div class="mismatch-meta mono-font">{{ c.src_rel }}</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div v-if="data.resource_packs && data.resource_packs.length > 0" class="review-section">
+              <div class="section-head">
+                <span class="section-title">材质包 ({{ data.resource_packs.length }} 项)</span>
+              </div>
+              <label v-if="data.has_resourcepack_order" class="mismatch-row">
+                <input v-model="restoreRPOrder" type="checkbox" class="winui-checkbox" />
+                <div class="mismatch-info">
+                  <div class="mismatch-name">同步还原 MC 材质包加载顺序 (options.txt)</div>
+                  <div class="mismatch-meta">仅更新 resourcePacks / incompatibleResourcePacks，不覆盖其他原版设置</div>
+                </div>
+              </label>
+              <div class="review-list">
+                <label v-for="r in data.resource_packs" :key="r.src_rel" class="mismatch-row">
+                  <input v-model="selectedExtras[r.src_rel]" type="checkbox" class="winui-checkbox" />
+                  <div class="mismatch-info">
+                    <div class="mismatch-name mono-font">{{ r.label }}</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div v-if="data.shader_packs && data.shader_packs.length > 0" class="review-section">
+              <div class="section-head">
+                <span class="section-title">光影包 ({{ data.shader_packs.length }} 项)</span>
+              </div>
+              <div class="review-list">
+                <label v-for="s in data.shader_packs" :key="s.src_rel" class="mismatch-row">
+                  <input v-model="selectedExtras[s.src_rel]" type="checkbox" class="winui-checkbox" />
+                  <div class="mismatch-info">
+                    <div class="mismatch-name mono-font">{{ s.label }}</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div v-if="data.schematics && data.schematics.length > 0" class="review-section">
+              <div class="section-head">
+                <span class="section-title">投影文件 ({{ data.schematics.length }} 项)</span>
+              </div>
+              <div class="review-list">
+                <label v-for="sc in data.schematics" :key="sc.src_rel" class="mismatch-row">
+                  <input v-model="selectedExtras[sc.src_rel]" type="checkbox" class="winui-checkbox" />
+                  <div class="mismatch-info">
+                    <div class="mismatch-name mono-font">{{ sc.label }}</div>
                   </div>
                 </label>
               </div>
@@ -374,9 +485,21 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .mismatch-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--color-text);
+}
+
+.cache-tag {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
+  color: var(--level-warning);
 }
 
 .mismatch-meta {
